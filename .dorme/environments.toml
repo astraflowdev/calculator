@@ -1,0 +1,6 @@
+# Local preview: `dorme env start web`
+[environments.web]
+label = "Calculator"
+start = "python3 -m http.server $DORME_PORT --bind 127.0.0.1"
+url = "http://localhost:$DORME_PORT/calculator.html"
+ttl = "24h"
