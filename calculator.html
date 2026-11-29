@@ -4,19 +4,26 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Calculator</title>
+<meta name="description" content="A simple calculator that works offline.">
+<meta name="theme-color" content="#1e1b4b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
   :root {
     --bg1: #0f172a;
     --bg2: #312e81;
-    --card: rgba(255, 255, 255, 0.07);
+    --card: rgba(15, 23, 42, 0.55);
     --card-border: rgba(255, 255, 255, 0.12);
     --text: #f8fafc;
-    --muted: #94a3b8;
+    --muted: #cbd5e1;
     --key: rgba(255, 255, 255, 0.08);
     --key-hover: rgba(255, 255, 255, 0.14);
     --fn: rgba(148, 163, 184, 0.22);
-    --op: linear-gradient(135deg, #8b5cf6, #6366f1);
-    --eq: linear-gradient(135deg, #f472b6, #fb923c);
+    --op: linear-gradient(135deg, #7c3aed, #4f46e5);
+    --eq: linear-gradient(135deg, #db2777, #c2410c);
+    --error: #fca5a5;
+    --focus: #fde047;
     --shadow: 0 30px 60px -15px rgba(0, 0, 0, 0.6);
   }
   body.light {
@@ -25,10 +32,12 @@
     --card: rgba(255, 255, 255, 0.65);
     --card-border: rgba(255, 255, 255, 0.9);
     --text: #1e293b;
-    --muted: #64748b;
+    --muted: #475569;
     --key: rgba(255, 255, 255, 0.85);
     --key-hover: #ffffff;
     --fn: rgba(203, 213, 225, 0.7);
+    --error: #b91c1c;
+    --focus: #3730a3;
     --shadow: 0 30px 60px -20px rgba(79, 70, 229, 0.35);
   }
 
@@ -79,7 +88,7 @@
     align-items: center;
     margin-bottom: 12px;
   }
-  .title { font-size: 14px; font-weight: 600; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+  .title { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
   .theme-toggle {
     border: none;
     background: var(--key);
@@ -119,7 +128,7 @@
     overflow: hidden;
     transition: font-size 0.15s;
   }
-  .result.error { color: #f87171; }
+  .result.error { color: var(--error); }
 
   .keys {
     display: grid;
@@ -159,6 +168,32 @@
   @keyframes ripple { to { transform: scale(3); opacity: 0; } }
 
   .hint { margin-top: 16px; text-align: center; font-size: 12px; color: var(--muted); }
+
+  /* visible focus ring for keyboard users, both themes */
+  .key:focus-visible, .theme-toggle:focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 3px;
+  }
+
+  /* read by screen readers, hidden on screen */
+  .sr-only {
+    position: absolute;
+    width: 1px; height: 1px;
+    padding: 0; margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+    .key:active, .key.pressed, .theme-toggle:hover { transform: none; }
+    .ripple { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -167,39 +202,40 @@
 
   <main class="calculator">
     <div class="top-bar">
-      <span class="title">Calculator</span>
-      <button class="theme-toggle" id="themeToggle" title="Toggle theme" aria-label="Toggle theme">☀️</button>
+      <h1 class="title">Calculator</h1>
+      <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch to light theme"><span aria-hidden="true">☀️</span></button>
     </div>
 
-    <div class="display" aria-live="polite">
-      <div class="expression" id="expression"></div>
+    <div class="display">
+      <div class="expression" id="expression" aria-hidden="true"></div>
       <div class="result" id="result">0</div>
     </div>
+    <div class="sr-only" id="announcer" role="status" aria-live="polite" aria-atomic="true"></div>
 
-    <div class="keys">
-      <button class="key fn" data-action="clear" id="clearKey">AC</button>
-      <button class="key fn" data-action="negate">±</button>
-      <button class="key fn" data-action="percent">%</button>
-      <button class="key op" data-op="/">÷</button>
+    <div class="keys" role="group" aria-label="Keypad">
+      <button type="button" class="key fn" data-action="clear" id="clearKey" aria-label="AC, all clear">AC</button>
+      <button type="button" class="key fn" data-action="negate" aria-label="Change sign">±</button>
+      <button type="button" class="key fn" data-action="percent" aria-label="Percent">%</button>
+      <button type="button" class="key op" data-op="/" aria-label="Divide" aria-pressed="false">÷</button>
 
-      <button class="key" data-digit="7">7</button>
-      <button class="key" data-digit="8">8</button>
-      <button class="key" data-digit="9">9</button>
-      <button class="key op" data-op="*">×</button>
+      <button type="button" class="key" data-digit="7">7</button>
+      <button type="button" class="key" data-digit="8">8</button>
+      <button type="button" class="key" data-digit="9">9</button>
+      <button type="button" class="key op" data-op="*" aria-label="Multiply" aria-pressed="false">×</button>
 
-      <button class="key" data-digit="4">4</button>
-      <button class="key" data-digit="5">5</button>
-      <button class="key" data-digit="6">6</button>
-      <button class="key op" data-op="-">−</button>
+      <button type="button" class="key" data-digit="4">4</button>
+      <button type="button" class="key" data-digit="5">5</button>
+      <button type="button" class="key" data-digit="6">6</button>
+      <button type="button" class="key op" data-op="-" aria-label="Minus" aria-pressed="false">−</button>
 
-      <button class="key" data-digit="1">1</button>
-      <button class="key" data-digit="2">2</button>
-      <button class="key" data-digit="3">3</button>
-      <button class="key op" data-op="+">+</button>
+      <button type="button" class="key" data-digit="1">1</button>
+      <button type="button" class="key" data-digit="2">2</button>
+      <button type="button" class="key" data-digit="3">3</button>
+      <button type="button" class="key op" data-op="+" aria-label="Plus" aria-pressed="false">+</button>
 
-      <button class="key zero" data-digit="0">0</button>
-      <button class="key" data-action="dot">.</button>
-      <button class="key eq" data-action="equals">=</button>
+      <button type="button" class="key zero" data-digit="0">0</button>
+      <button type="button" class="key" data-action="dot" aria-label="Decimal point">.</button>
+      <button type="button" class="key eq" data-action="equals" aria-label="Equals">=</button>
     </div>
 
     <p class="hint">Keyboard works too · Backspace deletes · Esc clears</p>
@@ -212,6 +248,19 @@
   const exprEl = document.getElementById("expression");
   const resultEl = document.getElementById("result");
   const clearKey = document.getElementById("clearKey");
+  const announcer = document.getElementById("announcer");
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const SPOKEN_OP = { "+": "plus", "-": "minus", "*": "times", "/": "divided by" };
+
+  // Tell screen readers about results and errors (not every keystroke).
+  function announce(text) {
+    // clear first so the same text twice in a row is still read out
+    announcer.textContent = "";
+    setTimeout(() => { announcer.textContent = text; }, 50);
+  }
+  function spoken(str) {
+    return String(str).replace(/^-/, "minus ");
+  }
 
   // State: a list of [number, op, number, op, ...] plus the number being typed.
   let tokens = [];
@@ -303,6 +352,7 @@
       tokens = [];
       justEvaluated = true;
       render(true);
+      announce(list.map(t => SPOKEN_OP[t] || spoken(t)).join(" ") + " equals " + spoken(current));
     } catch (e) {
       showError(e.message);
     }
@@ -346,6 +396,7 @@
     resultEl.textContent = msg;
     resultEl.classList.add("error");
     fitText();
+    announce("Error: " + msg);
   }
 
   // ---------- rendering ----------
@@ -369,10 +420,14 @@
 
     // highlight the pending operator
     document.querySelectorAll(".key.op").forEach(k => {
-      k.classList.toggle("active", current === null && k.dataset.op === tokens[tokens.length - 1]);
+      const on = current === null && k.dataset.op === tokens[tokens.length - 1];
+      k.classList.toggle("active", on);
+      k.setAttribute("aria-pressed", String(on));
     });
 
-    clearKey.textContent = (current && current !== "0") || tokens.length ? "C" : "AC";
+    const canClear = (current && current !== "0") || tokens.length;
+    clearKey.textContent = canClear ? "C" : "AC";
+    clearKey.setAttribute("aria-label", canClear ? "C, clear" : "AC, all clear");
   }
 
   // ---------- events ----------
@@ -384,13 +439,14 @@
       case "equals": equals(); return;
       case "percent": percent(); break;
       case "negate": negate(); break;
-      case "clear": clearAll(); exprEl.textContent = ""; break;
+      case "clear": clearAll(); exprEl.textContent = ""; announce("Cleared"); break;
       case "backspace": backspace(); break;
     }
     render();
   }
 
   function ripple(btn, x, y) {
+    if (reduceMotion.matches) return;
     const r = document.createElement("span");
     const size = Math.max(btn.clientWidth, btn.clientHeight);
     const rect = btn.getBoundingClientRect();
@@ -437,10 +493,19 @@
   const themeBtn = document.getElementById("themeToggle");
   themeBtn.addEventListener("click", () => {
     const light = document.body.classList.toggle("light");
-    themeBtn.textContent = light ? "🌙" : "☀️";
+    themeBtn.firstElementChild.textContent = light ? "🌙" : "☀️";
+    themeBtn.setAttribute("aria-label", light ? "Switch to dark theme" : "Switch to light theme");
+    document.querySelector('meta[name="theme-color"]').content = light ? "#e0e7ff" : "#1e1b4b";
   });
 
   render();
+
+  // offline support: cache the app with a service worker (needs http(s), not file://)
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("sw.js").catch(err => console.warn("Service worker not registered", err));
+    });
+  }
 </script>
 </body>
 </html>
