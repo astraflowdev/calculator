@@ -81,7 +81,7 @@ for (const [name, theme] of [["dark", dark], ["light", light]]) {
 
 test("screen readers are told about results", () => {
   assert.match(html, /id="announcer"[^>]*role="status"[^>]*aria-live="polite"/);
-  assert.match(html, /announce\(list\.map/, "announces the sum on =");
+  assert.match(html, /announce\(speak\(list\)/, "announces the sum on =");
   assert.match(html, /announce\("Error: "/, "announces errors");
   assert.doesNotMatch(html, /class="display"[^>]*aria-live/, "the display itself is not a live region (it would read every keystroke)");
 });
