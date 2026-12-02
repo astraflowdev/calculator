@@ -23,6 +23,16 @@ python3 -m http.server 8000
   Bump `VERSION` and update `FILES` when you add or rename a file.
 - `tools/make-icons.mjs` – redraws the PNG icons (`node tools/make-icons.mjs`).
 
+## Brackets and memory
+
+- `(` and `)` (keys or keyboard) group a sum: `(2 + 3) × 4 = 20`. Brackets nest, a
+  number or bracket right next to a bracket multiplies (`2(3 + 4)`), and brackets
+  still open are closed when you press `=`.
+- `M+` and `M−` add the number on the display to memory or take it away, `MR` puts
+  it back on the display and `MC` clears it. A small M shows while memory is not 0.
+  `AC` keeps the memory.
+- The maths is a small recursive-descent parser over the typed tokens, not `eval`.
+
 ## Accessibility
 
 - Results and errors are read out through a hidden `role="status"` region; single
@@ -37,10 +47,12 @@ python3 -m http.server 8000
 ## Checks
 
 ```sh
-node tests/check.mjs
+node --test tests/*.mjs
 ```
 
-Covers colour contrast for both themes (read from the CSS variables), live region,
+`tests/keys.mjs` runs the page's script in Node with a tiny fake page and presses keys
+by label: operator order, brackets, memory keys and backspace. `tests/check.mjs`
+covers colour contrast for both themes (read from the CSS variables), live region,
 button names, focus rings, reduced motion, the manifest and the service worker file
 list. Lighthouse scores were measured by hand (accessibility 100; PWA 100 on
 Lighthouse 11, the last version with a PWA category).

@@ -102,6 +102,7 @@
   .theme-toggle:hover { transform: rotate(25deg); background: var(--key-hover); }
 
   .display {
+    position: relative;
     text-align: right;
     padding: 16px 8px 24px;
     min-height: 130px;
@@ -129,6 +130,15 @@
     transition: font-size 0.15s;
   }
   .result.error { color: var(--error); }
+  /* small M while memory holds a value */
+  .mem-flag {
+    position: absolute;
+    top: 16px; left: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .mem-flag[hidden] { display: none; }
 
   .keys {
     display: grid;
@@ -156,6 +166,9 @@
   .key.op.active { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.55) inset; }
   .key.eq { background: var(--eq); color: #fff; font-size: 28px; box-shadow: 0 10px 20px -8px rgba(244, 114, 182, 0.7); }
   .key.zero { grid-column: span 2; }
+  /* brackets and memory: one row of smaller keys above the keypad */
+  .keys.extra { grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 12px; }
+  .keys.extra .key { height: 44px; border-radius: 14px; font-size: 16px; }
 
   .ripple {
     position: absolute;
@@ -207,10 +220,20 @@
     </div>
 
     <div class="display">
+      <span class="mem-flag" id="memFlag" hidden><span aria-hidden="true">M</span><span class="sr-only">Memory in use</span></span>
       <div class="expression" id="expression" aria-hidden="true"></div>
       <div class="result" id="result">0</div>
     </div>
     <div class="sr-only" id="announcer" role="status" aria-live="polite" aria-atomic="true"></div>
+
+    <div class="keys extra" role="group" aria-label="Brackets and memory">
+      <button type="button" class="key fn" data-action="open" aria-label="Open bracket">(</button>
+      <button type="button" class="key fn" data-action="close" aria-label="Close bracket">)</button>
+      <button type="button" class="key fn" data-action="mclear" aria-label="Memory clear">MC</button>
+      <button type="button" class="key fn" data-action="mrecall" aria-label="Memory recall">MR</button>
+      <button type="button" class="key fn" data-action="mplus" aria-label="Memory add">M+</button>
+      <button type="button" class="key fn" data-action="mminus" aria-label="Memory subtract">M−</button>
+    </div>
 
     <div class="keys" role="group" aria-label="Keypad">
       <button type="button" class="key fn" data-action="clear" id="clearKey" aria-label="AC, all clear">AC</button>
@@ -249,6 +272,7 @@
   const resultEl = document.getElementById("result");
   const clearKey = document.getElementById("clearKey");
   const announcer = document.getElementById("announcer");
+  const memFlag = document.getElementById("memFlag");
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const SPOKEN_OP = { "+": "plus", "-": "minus", "*": "times", "/": "divided by" };
 
@@ -262,30 +286,59 @@
     return String(str).replace(/^-/, "minus ");
   }
 
-  // State: a list of [number, op, number, op, ...] plus the number being typed.
+  // State: a list of numbers, operators and brackets, e.g. ["(", "2", "+", "3", ")", "*"],
+  // plus the number being typed.
   let tokens = [];
-  let current = "0";      // string being typed, or null right after an operator
+  let current = "0";      // string being typed, or null right after an operator or bracket
   let justEvaluated = false;
   let error = false;
+  let memory = 0;         // M+, M−, MR, MC; the M flag shows while it is not 0
+  let replaceNext = false; // after a memory key, the next digit starts a new number
+
+  const isOp = t => t in OP_SYMBOL;
+  const isNumber = t => t !== undefined && !isOp(t) && t !== "(" && t !== ")";
+  const last = () => tokens[tokens.length - 1];
+  const openCount = () => tokens.reduce((n, t) => n + (t === "(") - (t === ")"), 0);
 
   // ---------- math (no eval) ----------
+  // Recursive descent: brackets first, then × and ÷, then + and −.
   function evaluate(list) {
-    // pass 1: × and ÷
-    const stack = [parseFloat(list[0])];
-    for (let i = 1; i < list.length; i += 2) {
-      const op = list[i];
-      const n = parseFloat(list[i + 1]);
-      if (op === "*") stack.push(stack.pop() * n);
-      else if (op === "/") {
-        if (n === 0) throw new Error("Can't divide by 0");
-        stack.push(stack.pop() / n);
-      } else stack.push(op, n);
+    let i = 0;
+    function sum() {
+      let v = product();
+      while (list[i] === "+" || list[i] === "-") {
+        const op = list[i++];
+        const n = product();
+        v = op === "+" ? v + n : v - n;
+      }
+      return v;
     }
-    // pass 2: + and −
-    let total = stack[0];
-    for (let i = 1; i < stack.length; i += 2) {
-      total = stack[i] === "+" ? total + stack[i + 1] : total - stack[i + 1];
+    function product() {
+      let v = factor();
+      while (list[i] === "*" || list[i] === "/") {
+        const op = list[i++];
+        const n = factor();
+        if (op === "*") v *= n;
+        else {
+          if (n === 0) throw new Error("Can't divide by 0");
+          v /= n;
+        }
+      }
+      return v;
     }
+    function factor() {
+      const t = list[i++];
+      if (t === "(") {
+        const v = sum();
+        if (list[i++] !== ")") throw new Error("Error");
+        return v;
+      }
+      const n = parseFloat(t);
+      if (Number.isNaN(n)) throw new Error("Error");
+      return n;
+    }
+    const total = sum();
+    if (i !== list.length) throw new Error("Error");
     if (!isFinite(total)) throw new Error("Too large");
     return parseFloat(total.toPrecision(12)); // tidy float noise like 0.1 + 0.2
   }
@@ -305,6 +358,34 @@
     return (neg ? "-" : "") + withCommas + (dec !== undefined ? "." + dec : "");
   }
 
+  // "(2 + 3) × 4": spaces around operators, none inside brackets
+  function format(list) {
+    return list.map(t => OP_SYMBOL[t] || (isNumber(t) ? pretty(t) : t))
+      .join(" ").replace(/\( /g, "(").replace(/ \)/g, ")");
+  }
+  const SPOKEN_BRACKET = { "(": "open bracket", ")": "close bracket" };
+  function speak(list) {
+    return list.map(t => SPOKEN_OP[t] || SPOKEN_BRACKET[t] || spoken(t)).join(" ");
+  }
+
+  // The number to show when nothing is being typed: the last number, or the
+  // value of the bracket that was just closed.
+  function lastValue() {
+    let end = tokens.length - 1;
+    if (isOp(tokens[end])) end--;
+    const t = tokens[end];
+    if (isNumber(t)) return t;
+    if (t !== ")") return "0";
+    let depth = 0, from = end;
+    for (; from >= 0; from--) {
+      depth += tokens[from] === ")" ? 1 : tokens[from] === "(" ? -1 : 0;
+      if (depth === 0) break;
+    }
+    try { return toInputString(evaluate(tokens.slice(from, end + 1))); }
+    catch { return "0"; }
+  }
+  const shownValue = () => current ?? lastValue();
+
   // ---------- actions ----------
   function startFreshIfNeeded() {
     if (justEvaluated || error) {
@@ -315,15 +396,29 @@
     }
   }
 
-  function inputDigit(d) {
+  // Before a new number or "(": finish what is there. A number or ")" right
+  // before it means multiply, as in 2(3 + 4) or (1 + 1)(2 + 3).
+  function startOperand() {
+    if (current !== null) {
+      if (tokens.length === 0 && current === "0") { current = null; return; }
+      tokens.push(current.endsWith(".") ? current.slice(0, -1) : current, "*");
+      current = null;
+    } else if (last() === ")") tokens.push("*");
+  }
+
+  function inputDigit(d, fresh) {
     startFreshIfNeeded();
+    if (fresh) current = null;
+    if (current === null && last() === ")") tokens.push("*");
     if (current === null || current === "0") current = d;
     else if (current === "-0") current = "-" + d;
     else if (current.replace(/[-.]/g, "").length < MAX_DIGITS) current += d;
   }
 
-  function inputDot() {
+  function inputDot(fresh) {
     startFreshIfNeeded();
+    if (fresh) current = null;
+    if (current === null && last() === ")") tokens.push("*");
     if (current === null) current = "0.";
     else if (!current.includes(".")) current += ".";
   }
@@ -332,27 +427,46 @@
     if (error) return;
     justEvaluated = false;
     if (current === null) {
-      if (tokens.length) tokens[tokens.length - 1] = op; // swap operator
+      if (isOp(last())) tokens[tokens.length - 1] = op; // swap operator
+      else if (last() === ")") tokens.push(op);
+      else if (op === "-") current = "-0";                 // "(-3": minus starts a negative number
     } else {
       tokens.push(current.endsWith(".") ? current.slice(0, -1) : current, op);
       current = null;
     }
   }
 
+  function openBracket() {
+    startFreshIfNeeded();
+    startOperand();
+    tokens.push("(");
+  }
+
+  function closeBracket() {
+    if (error || justEvaluated || openCount() === 0) return;
+    if (current !== null) {
+      tokens.push(current.endsWith(".") ? current.slice(0, -1) : current);
+      current = null;
+    } else if (last() !== ")") return; // nothing to close yet: "(" or an operator
+    tokens.push(")");
+  }
+
   function equals() {
     if (error) return;
     if (justEvaluated) return;
     const list = [...tokens];
-    if (current === null) list.pop(); else list.push(current);
-    if (list.length < 3) return;
+    if (current !== null) list.push(current.endsWith(".") ? current.slice(0, -1) : current);
+    while (isOp(list[list.length - 1]) || list[list.length - 1] === "(") list.pop();
+    if (list.length === 0 || tokens.length === 0) return;
+    for (let n = list.reduce((n, t) => n + (t === "(") - (t === ")"), 0); n > 0; n--) list.push(")");
     try {
       const value = evaluate(list);
-      exprEl.textContent = list.map(t => OP_SYMBOL[t] || pretty(t)).join(" ") + " =";
+      exprEl.textContent = format(list) + " =";
       current = toInputString(value);
       tokens = [];
       justEvaluated = true;
       render(true);
-      announce(list.map(t => SPOKEN_OP[t] || spoken(t)).join(" ") + " equals " + spoken(current));
+      announce(speak(list) + " equals " + spoken(current));
     } catch (e) {
       showError(e.message);
     }
@@ -360,28 +474,32 @@
 
   function percent() {
     if (error) return;
-    const base = current === null ? tokens[tokens.length - 2] : current;
+    const base = current ?? (isNumber(tokens[tokens.length - 2]) ? tokens[tokens.length - 2] : null);
+    if (base === null) return;
     current = toInputString(parseFloat((parseFloat(base) / 100).toPrecision(12)));
     if (justEvaluated) { justEvaluated = false; tokens = []; }
   }
 
   function negate() {
     if (error) return;
-    if (current === null) current = "-0";
-    else current = current.startsWith("-") ? current.slice(1) : "-" + current;
+    if (current === null) {
+      if (last() === ")") return;
+      current = "-0";
+    } else current = current.startsWith("-") ? current.slice(1) : "-" + current;
     if (justEvaluated) { justEvaluated = false; tokens = []; }
   }
 
   function backspace() {
     if (error) return clearAll();
     if (justEvaluated) { justEvaluated = false; return; }
-    if (current === null) {            // remove the trailing operator
+    if (current === null) {            // remove the trailing operator or bracket
       tokens.pop();
-      current = tokens.pop() ?? "0";
+      if (isNumber(last())) current = tokens.pop();
+      else if (tokens.length === 0) current = "0";
       return;
     }
     current = current.slice(0, -1);
-    if (current === "" || current === "-") current = "0";
+    if (current === "" || current === "-") current = tokens.length ? null : "0";
   }
 
   function clearAll() {
@@ -389,6 +507,30 @@
     current = "0";
     justEvaluated = false;
     error = false;
+  }
+
+  // M+ and M−: add the number on the display to memory, or take it away.
+  function memoryAdd(sign) {
+    if (error) return;
+    const next = parseFloat((memory + sign * parseFloat(shownValue())).toPrecision(12));
+    if (!isFinite(next)) return showError("Too large");
+    memory = next;
+    replaceNext = true;
+    announce((sign > 0 ? "Added to memory. " : "Taken from memory. ") +
+      (memory ? "Memory " + spoken(toInputString(memory)) : "Memory is empty"));
+  }
+
+  function memoryRecall() {
+    startFreshIfNeeded();
+    if (current === null && last() === ")") tokens.push("*");
+    current = toInputString(memory);
+    replaceNext = true;
+    announce("Memory recall " + spoken(current));
+  }
+
+  function memoryClear() {
+    memory = 0;
+    announce("Memory cleared");
   }
 
   function showError(msg) {
@@ -406,21 +548,18 @@
   }
 
   function render(keepExpression = false) {
+    memFlag.hidden = memory === 0;
     if (error) return;
     resultEl.classList.remove("error");
 
-    const shown = current ?? tokens[tokens.length - 2];
-    resultEl.textContent = pretty(shown);
+    resultEl.textContent = pretty(shownValue());
     fitText();
 
-    if (!keepExpression && !justEvaluated) {
-      const parts = tokens.map(t => OP_SYMBOL[t] || pretty(t));
-      exprEl.textContent = parts.join(" ");
-    }
+    if (!keepExpression && !justEvaluated) exprEl.textContent = format(tokens);
 
     // highlight the pending operator
     document.querySelectorAll(".key.op").forEach(k => {
-      const on = current === null && k.dataset.op === tokens[tokens.length - 1];
+      const on = current === null && k.dataset.op === last();
       k.classList.toggle("active", on);
       k.setAttribute("aria-pressed", String(on));
     });
@@ -432,15 +571,23 @@
 
   // ---------- events ----------
   function handle(btn) {
-    if (btn.dataset.digit) inputDigit(btn.dataset.digit);
+    const fresh = replaceNext;
+    replaceNext = false;
+    if (btn.dataset.digit) inputDigit(btn.dataset.digit, fresh);
     else if (btn.dataset.op) inputOp(btn.dataset.op);
     else switch (btn.dataset.action) {
-      case "dot": inputDot(); break;
+      case "dot": inputDot(fresh); break;
       case "equals": equals(); return;
       case "percent": percent(); break;
       case "negate": negate(); break;
       case "clear": clearAll(); exprEl.textContent = ""; announce("Cleared"); break;
       case "backspace": backspace(); break;
+      case "open": openBracket(); break;
+      case "close": closeBracket(); break;
+      case "mplus": memoryAdd(1); break;
+      case "mminus": memoryAdd(-1); break;
+      case "mrecall": memoryRecall(); break;
+      case "mclear": memoryClear(); replaceNext = fresh; break;
     }
     render();
   }
@@ -458,18 +605,19 @@
     r.addEventListener("animationend", () => r.remove());
   }
 
-  document.querySelector(".keys").addEventListener("click", e => {
+  document.querySelectorAll(".keys").forEach(group => group.addEventListener("click", e => {
     const btn = e.target.closest(".key");
     if (!btn) return;
     ripple(btn, e.clientX || null, e.clientY || null);
     handle(btn);
-  });
+  }));
 
   const KEYMAP = {
     "+": '[data-op="+"]', "-": '[data-op="-"]', "*": '[data-op="*"]', "x": '[data-op="*"]',
     "/": '[data-op="/"]', "Enter": '[data-action="equals"]', "=": '[data-action="equals"]',
     ".": '[data-action="dot"]', ",": '[data-action="dot"]', "%": '[data-action="percent"]',
     "Escape": '[data-action="clear"]', "Delete": '[data-action="clear"]',
+    "(": '[data-action="open"]', ")": '[data-action="close"]',
   };
 
   document.addEventListener("keydown", e => {
